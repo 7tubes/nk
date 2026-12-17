@@ -767,7 +767,7 @@ python scripts/run_detection_screening.py --image 28b9b3b6f49449007760d8213e1fcd
 本次新增并整理：
 - `style_transfer_app/requirements.txt`，单独记录风格转换模块依赖。
 - 根目录 `requirements.txt` 中同步加入 `torch`、`torchvision`、`tqdm` 和 `pillow`。
-- `.gitignore` 中加入 `style_transfer_app/checkpoints/`、`style_transfer_app/outputs/` 和训练数据目录忽略规则，避免大模型权重、训练结果和数据集误提交。
+- `.gitignore` 继续忽略 `style_transfer_app/checkpoints/` 和 `style_transfer_app/outputs/`，同时解除 `style_transfer_app/datasets/` 的忽略规则，便于合作成员直接取得完整实验数据。
 - 为 `style_transfer_app/datasets/` 添加 `.gitkeep`，保留项目结构。
 
 当前完成进度：
@@ -775,7 +775,8 @@ python scripts/run_detection_screening.py --image 28b9b3b6f49449007760d8213e1fcd
 - 已完成训练、推理、染色头部提取三个入口的路径适配。
 - 已完成模型默认参数标准化，便于后续正式训练。
 - 已完成风格转换模块中文 README 文档编写。
-- 已完成项目依赖和数据/权重输出目录忽略规则整理。
+- 已完成项目依赖和数据/权重输出目录整理，并加入训练过程 CSV/JSONL 日志记录。
+- 已新增 `style_transfer_app/论文预备文段.md`，整理风格转换方法、评价方式和局限性。
 - 已完成代码语法编译检查，确认新增 Python 文件可正常编译。
 
 后续工作计划：

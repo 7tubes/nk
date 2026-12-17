@@ -39,7 +39,8 @@ def parse_args():
     parser.add_argument("--overlap", type=float, default=0.25, help="tile overlap ratio")
     parser.add_argument("--min-area", type=float, default=6.0, help="minimum clipped polygon area in pixels")
     parser.add_argument("--prepare-only", action="store_true", help="only convert dataset and exit")
-    parser.add_argument("--no-prepare", action="store_true", help="reuse existing dataset.yaml without conversion")
+    parser.add_argument("--no-prepare", action="store_true", help="reuse an existing dataset.yaml without conversion")
+    parser.add_argument("--dataset-yaml", default="", help="dataset YAML to use with --no-prepare")
     return parser.parse_args()
 
 
@@ -48,7 +49,9 @@ def main() -> None:
     os.environ.setdefault("YOLO_CONFIG_DIR", str(YOLO_CONFIG_DIR))
 
     if args.no_prepare:
-        dataset_yaml = ROOT / "dataset.yaml"
+        dataset_yaml = Path(args.dataset_yaml) if args.dataset_yaml else ROOT / "dataset.yaml"
+        if not dataset_yaml.is_absolute():
+            dataset_yaml = (Path.cwd() / dataset_yaml).resolve()
         if not dataset_yaml.exists():
             raise FileNotFoundError(f"dataset yaml not found: {dataset_yaml}")
     else:

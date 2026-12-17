@@ -1,6 +1,12 @@
 import argparse
+import csv
 import itertools
+import json
+import platform
 import random
+import sys
+import time
+from datetime import datetime
 from pathlib import Path
 
 import torch
@@ -15,6 +21,60 @@ from tqdm import tqdm
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 ROOT = Path(__file__).resolve().parent
+STEP_COLUMNS = (
+    "epoch", "step", "step_in_epoch", "loss_G", "loss_D_transparent", "loss_D_stain",
+    "loss_identity", "loss_cycle", "loss_gan_stain2transparent",
+    "loss_gan_transparent2stain", "lr", "elapsed_seconds",
+)
+EPOCH_COLUMNS = (
+    "epoch", "steps", "global_step", "loss_G", "loss_D_transparent", "loss_D_stain",
+    "loss_identity", "loss_cycle", "loss_gan_stain2transparent",
+    "loss_gan_transparent2stain", "lr", "epoch_seconds", "total_seconds",
+)
+LOSS_COLUMNS = (
+    "loss_G", "loss_D_transparent", "loss_D_stain", "loss_identity", "loss_cycle",
+    "loss_gan_stain2transparent", "loss_gan_transparent2stain",
+)
+
+
+def append_csv(path, columns, row=None):
+    with Path(path).open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns)
+        if handle.tell() == 0:
+            writer.writeheader()
+        if row is not None:
+            writer.writerow(row)
+
+
+def trim_uncheckpointed_rows(path, last_epoch):
+    if not path.exists():
+        return
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        columns = reader.fieldnames
+        rows = [row for row in reader if int(row["epoch"]) <= last_epoch]
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def record_session(out_dir, args, device, dataset, start_epoch):
+    record = {
+        "started_at": datetime.now().astimezone().isoformat(),
+        "args": vars(args),
+        "device": str(device),
+        "python": sys.version,
+        "torch": torch.__version__,
+        "torch_threads": torch.get_num_threads(),
+        "platform": platform.platform(),
+        "stain_images": len(dataset.stain_paths),
+        "transparent_images": len(dataset.transparent_paths),
+        "transparent_label_files": dataset.num_transparent_labels,
+        "start_epoch": start_epoch,
+    }
+    with (out_dir / "sessions.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def list_images(root):
@@ -358,6 +418,8 @@ def parse_args():
     parser.add_argument("--res-blocks", type=int, default=9)
     parser.add_argument("--save-every", type=int, default=1)
     parser.add_argument("--sample-every", type=int, default=100)
+    parser.add_argument("--log-every", type=int, default=10, help="write step metrics every N steps; 0 disables step logs")
+    parser.add_argument("--seed", type=int, default=42, help="random seed for a new training session")
     parser.add_argument("--resume", type=str, default="")
     parser.add_argument("--device", type=str, default="auto")
     return parser.parse_args()
@@ -365,6 +427,8 @@ def parse_args():
 
 def main():
     args = parse_args()
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
     device = get_device(args.device)
     data_root = Path(args.data_root)
     stain_root = data_root / args.stain_dir
@@ -422,6 +486,19 @@ def main():
         loaded_epoch = load_checkpoint(args.resume, models, optimizers, schedulers, map_location=device)
         start_epoch = loaded_epoch + 1
 
+    out_dir.mkdir(parents=True, exist_ok=True)
+    step_log = out_dir / "train_steps.csv"
+    epoch_log = out_dir / "train_epochs.csv"
+    if not args.resume and any(path.exists() for path in (out_dir / "latest.pt", step_log, epoch_log)):
+        raise FileExistsError(f"training files already exist in {out_dir}; choose a new --out-dir or use --resume")
+    if args.resume:
+        trim_uncheckpointed_rows(step_log, loaded_epoch)
+        trim_uncheckpointed_rows(epoch_log, loaded_epoch)
+    append_csv(step_log, STEP_COLUMNS)
+    append_csv(epoch_log, EPOCH_COLUMNS)
+    record_session(out_dir, args, device, dataset, start_epoch)
+    train_start = time.perf_counter()
+
     gan_loss = nn.MSELoss()
     cycle_loss = nn.L1Loss()
     identity_loss = nn.L1Loss()
@@ -436,8 +513,10 @@ def main():
     print(f"Training epochs: {start_epoch}..{total_epochs}")
 
     for epoch in range(start_epoch, total_epochs + 1):
+        epoch_start = time.perf_counter()
+        epoch_sums = {key: 0.0 for key in LOSS_COLUMNS}
         progress = tqdm(loader, desc=f"epoch {epoch}/{total_epochs}", leave=True)
-        for batch in progress:
+        for step_in_epoch, batch in enumerate(progress, start=1):
             real_stain = batch["stain"].to(device, non_blocking=True)
             real_transparent = batch["transparent"].to(device, non_blocking=True)
 
@@ -490,16 +569,45 @@ def main():
             optimizer_D_stain.step()
 
             global_step += 1
+            losses = {
+                "loss_G": loss_G.item(),
+                "loss_D_transparent": loss_D_transparent.item(),
+                "loss_D_stain": loss_D_stain.item(),
+                "loss_identity": loss_id.item(),
+                "loss_cycle": loss_cycle.item(),
+                "loss_gan_stain2transparent": loss_g_stain2transparent.item(),
+                "loss_gan_transparent2stain": loss_g_transparent2stain.item(),
+            }
+            for key, value in losses.items():
+                epoch_sums[key] += value
+            if args.log_every > 0 and global_step % args.log_every == 0:
+                append_csv(step_log, STEP_COLUMNS, {
+                    "epoch": epoch,
+                    "step": global_step,
+                    "step_in_epoch": step_in_epoch,
+                    **losses,
+                    "lr": schedulers["G"].get_last_lr()[0],
+                    "elapsed_seconds": round(time.perf_counter() - train_start, 2),
+                })
             if args.sample_every > 0 and global_step % args.sample_every == 0:
                 save_samples(out_dir / "samples", global_step, real_stain, fake_transparent, rec_stain, real_transparent)
 
             progress.set_postfix(
-                G=f"{loss_G.item():.3f}",
-                D_T=f"{loss_D_transparent.item():.3f}",
-                D_S=f"{loss_D_stain.item():.3f}",
+                G=f"{losses['loss_G']:.3f}",
+                D_T=f"{losses['loss_D_transparent']:.3f}",
+                D_S=f"{losses['loss_D_stain']:.3f}",
                 lr=f"{schedulers['G'].get_last_lr()[0]:.2e}",
             )
 
+        append_csv(epoch_log, EPOCH_COLUMNS, {
+            "epoch": epoch,
+            "steps": step_in_epoch,
+            "global_step": global_step,
+            **{key: epoch_sums[key] / step_in_epoch for key in LOSS_COLUMNS},
+            "lr": schedulers["G"].get_last_lr()[0],
+            "epoch_seconds": round(time.perf_counter() - epoch_start, 2),
+            "total_seconds": round(time.perf_counter() - train_start, 2),
+        })
         for scheduler in schedulers.values():
             scheduler.step()
 

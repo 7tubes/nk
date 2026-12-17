@@ -220,6 +220,77 @@ device=auto
 python style_transfer_app\train.py --stain-dir stain_heads --epochs 1 --decay-epochs 0 --base-channels 16 --res-blocks 2 --load-size 128 --crop-size 112 --sample-every 5 --device cpu
 ```
 
+## 有 GPU 电脑的正式训练与日志
+
+队友电脑如果已安装可用的 CUDA 版 PyTorch，建议从项目根目录 `nk` 运行：
+
+```powershell
+python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CUDA unavailable')"
+```
+
+确认输出为 `True` 并显示 GPU 名称后，开始正式训练：
+
+```powershell
+python style_transfer_app\train.py --stain-dir stain_heads --transparent-dir transparent --transparent-label-dir transparent_labels --epochs 100 --decay-epochs 100 --batch-size 1 --load-size 286 --crop-size 256 --base-channels 64 --res-blocks 9 --device cuda --save-every 20 --sample-every 100 --log-every 10 --out-dir style_transfer_app\checkpoints\gpu_full_01
+```
+
+训练总轮数为 200 轮：前 100 轮保持初始学习率，后 100 轮线性衰减。每轮会更新 `latest.pt`，每 20 轮额外保存一个独立 checkpoint。训练输出包括：
+
+- `train_steps.csv`：每 10 步记录一次损失和学习率。
+- `train_epochs.csv`：每轮平均损失、耗时和累计耗时。
+- `sessions.jsonl`：训练参数、设备、Python/PyTorch 版本和数据量。
+- `samples/step_*.jpg`：依次显示染色输入、生成透明风格、重建染色和真实透明风格图。
+
+如果训练中断，可以使用最近一次完成的 checkpoint 续训：
+
+```powershell
+python style_transfer_app\train.py --stain-dir stain_heads --transparent-dir transparent --transparent-label-dir transparent_labels --epochs 100 --decay-epochs 100 --batch-size 1 --load-size 286 --crop-size 256 --base-channels 64 --res-blocks 9 --device cuda --save-every 20 --sample-every 100 --log-every 10 --out-dir style_transfer_app\checkpoints\gpu_full_01 --resume style_transfer_app\checkpoints\gpu_full_01\latest.pt
+```
+
+续训时应保持模型结构、数据目录和训练参数不变。不要将新的独立实验直接写入已有输出目录。
+
+### 训练完成后的推理
+
+```powershell
+python style_transfer_app\infer.py --input style_transfer_app\datasets\stain_heads --checkpoint style_transfer_app\checkpoints\gpu_full_01\latest.pt --output style_transfer_app\outputs\style_transfer_heads --grayscale --device cuda
+```
+
+### 将转换结果制作成分割训练集
+
+```powershell
+python style_transfer_app\prepare_segmentation_dataset.py --images-dir style_transfer_app\outputs\style_transfer_heads --masks-dir style_transfer_app\datasets\stain_head_masks --output-dir style_transfer_app\segmentation_dataset_style_transfer --val-ratio 0.2 --seed 20261216
+```
+
+该命令生成 `dataset.yaml`、训练/验证图像、YOLOv8-Seg 标签、`manifest.json` 和 `summary.json`。随后可训练头部分割模型：
+
+```powershell
+python head_segmentation_app\train_yolo_seg.py --no-prepare --dataset-yaml style_transfer_app\segmentation_dataset_style_transfer\dataset.yaml --model yolov8n-seg.pt --epochs 120 --imgsz 640 --batch 4 --name sperm_head_seg_style_transfer
+```
+## 仅 CPU 的正式训练与日志
+
+从项目根目录运行以下命令，使用完整的 64 通道、9 个残差块、256 像素裁剪和 100+100 轮训练：
+
+```powershell
+python style_transfer_app\train.py --stain-dir stain_heads --transparent-dir transparent --transparent-label-dir transparent_labels --epochs 100 --decay-epochs 100 --batch-size 1 --load-size 286 --crop-size 256 --base-channels 64 --res-blocks 9 --device cpu --save-every 20 --sample-every 100 --log-every 10 --out-dir style_transfer_app\checkpoints\cpu_full_01
+```
+
+CPU 训练可能耗时很长；先观察第一轮耗时，再据实估算总时间。每轮始终保存 `latest.pt`，另每 20 轮保存一个独立的权重文件。不要在同一个输出目录中直接重跑新实验；如果训练中断，用原命令在末尾增加：
+
+```powershell
+--resume style_transfer_app\checkpoints\cpu_full_01\latest.pt
+```
+
+必须保持与原训练相同的模型、数据和训练轮数参数。续训从最近**完成并保存 checkpoint 的轮次**之后开始；未完成的轮次会重做，续训的随机采样与回放池也不会与不中断时完全相同。
+
+输出目录 `style_transfer_app/checkpoints/cpu_full_01/` 包含：
+
+- `train_steps.csv`：每 10 步记录一次生成器、判别器、identity、cycle 与对抗损失及学习率。
+- `train_epochs.csv`：每轮平均损失、实际迭代步数、轮次耗时及本次启动后的累计耗时。
+- `sessions.jsonl`：每次启动的训练参数、设备、Python/PyTorch 版本及数据量。
+- `samples/step_*.jpg`：观察颜色迁移、头部轮廓和背景伪影的示例图。
+- `latest.pt` 和 `epoch_*.pt`：用于后续推理或中断续训的权重。
+
+训练损失只反映优化过程，不能当作头部分割准确率；比较不同方法时仍需在相同的真实人工标注测试集上验证。
 ## 训练输出
 
 训练结果保存在：
@@ -331,7 +402,7 @@ base_channels
 例如：
 
 ```powershell
-python style_transfer_app\train.py --stain-dir stain_heads --load-size 256 --crop-size 224 --base-channels 48 --res-blocks 6 --device 0
+python style_transfer_app\train.py --stain-dir stain_heads --load-size 256 --crop-size 224 --base-channels 48 --res-blocks 6 --device cuda
 ```
 
 ### 3. 输出过灰或细节被抹掉
