@@ -341,7 +341,16 @@ def screen_detections(
     head_segmentation_info = None
     screening_config = config
     deep_config = config.get("deep_segmentation", {}) if config else {}
-    if deep_config.get("enabled", False):
+    # The tradition branch explicitly selects the original threshold-based
+    # segmentation.  Keep the deep path available for callers/branches that
+    # do not select this mode, but never load a model in traditional mode.
+    segmentation_config = config.get("segmentation", {}) if config else {}
+    segmentation_method = str(segmentation_config.get("method", "auto")).lower()
+    use_deep_segmentation = (
+        segmentation_method not in {"traditional", "threshold", "classical"}
+        and deep_config.get("enabled", False)
+    )
+    if use_deep_segmentation:
         try:
             from sperm_morphology.deep_head_segmenter import segment_heads_in_image
 

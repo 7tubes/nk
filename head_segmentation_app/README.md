@@ -82,6 +82,28 @@ python head_segmentation_app\prepare_dataset.py --source-dir head_segmentation_a
 
 ## 训练 YOLOv8-Seg
 
+### tradition 分支：传统方法训练/标定（推荐）
+
+`train_traditional.py` 不训练神经网络，而是把“训练”定义为基于已有帧级框标注的传统流程标定：读取图像和 `target_id x1 y1 x2 y2` 标注、裁剪 ROI、预处理、运行 Otsu/自适应阈值和连通域筛选，并在最多 200 个样本上选择得分最高的阈值方法。随后对全部样本生成 ROI、mask 和 CSV 报告。该流程不需要 GPU，通常几分钟内完成，时间不会接近 6--7 小时。
+
+```powershell
+cd D:\codex\create\nk
+.\.venv\Scripts\python.exe head_segmentation_app\train_traditional.py `
+  --config configs\morphology.yaml `
+  --output outputs\traditional_training `
+  --save-overlays
+```
+
+输出包括：
+
+- `outputs/traditional_training/traditional_config.yaml`：标定后配置；
+- `traditional_training_report.csv`：每个帧/目标的成功状态、方法、面积和原因；
+- `rois/`、`masks/`、`overlays/`：裁剪区域、传统分割 mask 和复核图。
+
+快速试跑可加 `--max-samples 200`；若不想做方法标定，使用 `--no-sweep`，直接采用 `configs/morphology.yaml` 中的参数。
+
+下面的 YOLOv8-Seg 命令仅供其他分支使用，不要在 `tradition` 分支执行。
+
 只准备数据、不训练：
 
 ```powershell

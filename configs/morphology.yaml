@@ -22,13 +22,16 @@ preprocess:
 
 
 segmentation:
+  # tradition 分支只走最初的传统流程：ROI 预处理 + 阈值/连通域头部分割。
+  # 该开关优先于 deep_segmentation.enabled，避免误用深度模型。
+  method: traditional
   min_head_area_px: 8
   max_head_area_px: 800
   min_contour_points: 5
   use_adaptive_threshold: true
 
 deep_segmentation:
-  enabled: true
+  enabled: false
   model_path: "head_segmentation_app/runs/sperm_head_seg/weights/best.pt"
   conf: 0.15
   imgsz: 640

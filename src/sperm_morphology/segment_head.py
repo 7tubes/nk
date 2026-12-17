@@ -344,6 +344,12 @@ def segment_head(roi_pre, target_bbox_local=None, config: dict | None = None):
     rejected_regions = []
     has_foreground = False
 
+    preferred_method = str(_segmentation_config(config).get("preferred_method", "")).strip().lower()
+    if preferred_method:
+        candidates = [candidate for candidate in candidates if candidate["method"] == preferred_method]
+        if not candidates:
+            return None, _failure_info(f"unknown_preferred_method:{preferred_method}")
+
     for candidate in candidates:
         method = candidate["method"]
         cleaned = clean_binary_mask(candidate["mask"], config)
